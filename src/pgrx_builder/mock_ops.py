@@ -10,6 +10,7 @@ RPMLINT_ALLOW_SUBSTRINGS = (
     "no-soname",
     "crypto-policy-non-compliance-openssl",
     "spelling-error",
+    "files-duplicated-waste",
 )
 
 

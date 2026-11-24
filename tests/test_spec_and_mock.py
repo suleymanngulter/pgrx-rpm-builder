@@ -212,6 +212,7 @@ postgresql17-anonymizer.x86_64: W: spelling-error Summary(en-US) subcommand
 postgresql17-anonymizer.x86_64: E: spelling-error %description - pgrx
 postgresql17-anonymizer.x86_64: E: spelling-error %description - preload
 postgresql17-anonymizer.x86_64: E: crypto-policy-non-compliance-openssl /usr/pgsql-17/lib/anon.so
+cargo-pgrx019-debugsource.x86_64: E: files-duplicated-waste 106240
 ======== 1 packages and 0 specfiles checked; 0 errors, 3 warnings
 """
     assert filter_rpmlint_output(output) == []
