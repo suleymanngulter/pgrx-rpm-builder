@@ -1,0 +1,59 @@
+%global pgrx_series {{ pgrx_series }}
+
+Name:           {{ cargo_pgrx_pkg }}
+Version:        {{ pgrx_version }}
+Release:        1%{?dist}
+Summary:        cargo-pgrx {{ pgrx_series }} build tool for PostgreSQL extensions
+{{ spec_license_comment }}License:        {{ spdx_license }}
+URL:            https://github.com/pgcentralfoundation/pgrx
+Source0:        https://static.crates.io/crates/cargo-pgrx/cargo-pgrx-{{ pgrx_version }}.crate
+Source1:        cargo-pgrx-{{ pgrx_version }}-vendor.tar.xz
+Source2:        cargo-pgrx-{{ pgrx_version }}-LICENSE
+
+BuildRequires:  rust >= {{ msrv }}
+BuildRequires:  cargo >= {{ msrv }}
+BuildRequires:  gcc
+BuildRequires:  clang
+BuildRequires:  clang-devel
+BuildRequires:  openssl-devel
+%if !0%{?suse_version}
+BuildRequires:  rustfmt
+%endif
+
+%description
+{{ cargo_pgrx_pkg }} packages cargo-pgrx {{ pgrx_version }} for PGDG-style
+builds of Rust/pgrx PostgreSQL extensions. The binary is installed as
+/usr/bin/cargo-pgrx-{{ pgrx_series }} so multiple pgrx series can coexist.
+
+%prep
+%setup -q -n cargo-pgrx-{{ pgrx_version }}
+%setup -q -T -D -n cargo-pgrx-{{ pgrx_version }} -a 1
+cp -a %{SOURCE2} LICENSE
+mkdir -p .cargo
+cat > .cargo/config.toml << 'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+EOF
+
+%build
+export CARGO_HOME="%{_builddir}/cargo-home"
+export CARGO_PROFILE_RELEASE_DEBUG=2
+export CARGO_PROFILE_RELEASE_STRIP=none
+%{?build_rustflags:export RUSTFLAGS="%{build_rustflags}"}
+cargo build --offline --frozen --release --bin cargo-pgrx
+
+%install
+install -D -m 0755 target/release/cargo-pgrx \
+    %{buildroot}%{_bindir}/cargo-pgrx-{{ pgrx_series }}
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/cargo-pgrx-{{ pgrx_series }}
+
+%changelog
+* Mon Nov 23 2026 pgrx-builder <pgrx-builder@localhost> - {{ pgrx_version }}-1
+- Automated cargo-pgrx {{ pgrx_series }} package via pgrx-builder.

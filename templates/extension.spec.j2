@@ -1,0 +1,132 @@
+%global pgmajorversion {{ pg_version }}
+%global pginstdir /usr/pgsql-%{pgmajorversion}
+%global srcname {{ srcname }}
+
+Name:           {{ srcname }}_%{pgmajorversion}
+Version:        {{ version }}
+Release:        1%{?dist}
+Summary:        {{ summary }}
+{{ spec_license_comment }}License:        {{ spdx_license }}
+URL:            {{ url }}
+Source0:        {{ source0 }}
+Source1:        {{ vendor_tarball }}
+
+Provides:       postgresql%{pgmajorversion}-{{ short_name }} = %{version}-%{release}
+
+BuildRequires:  rust >= {{ msrv }}
+BuildRequires:  cargo >= {{ msrv }}
+BuildRequires:  {{ cargo_pgrx_pkg }} = {{ pgrx_version }}
+BuildRequires:  postgresql%{pgmajorversion}-devel
+%if 0%{?fedora}
+# Fedora splits libpq pg_config from server headers; pgrx needs the server tool.
+BuildRequires:  postgresql%{pgmajorversion}-server-devel
+%endif
+BuildRequires:  clang
+BuildRequires:  clang-devel
+BuildRequires:  gcc
+%if !0%{?suse_version}
+BuildRequires:  rustfmt
+%endif
+
+Requires:       postgresql%{pgmajorversion}-server
+
+%description
+{{ summary }}
+
+Built with pgrx {{ pgrx_version }} ({{ cargo_pgrx_pkg }}) for PostgreSQL
+%{pgmajorversion}.
+{% if shared_preload_libraries %}
+
+This extension should be listed in shared_preload_libraries:
+{% for lib in shared_preload_libraries %}
+  {{ lib }}
+{% endfor %}
+{% endif %}
+
+%prep
+%setup -q -n %{srcname}-%{version}
+%setup -q -T -D -n %{srcname}-%{version} -a 1
+{% if lockfile_patched -%}
+sed -i '/^name = "{{ crate_name }}"$/{n;s/^version = ".*"/version = "%{version}"/;}' Cargo.lock
+{% endif -%}
+mkdir -p .cargo
+cat > .cargo/config.toml << 'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+EOF
+
+%build
+export CARGO_HOME="$PWD/.cargo-home"
+export PGRX_HOME="$PWD/.pgrx-home"
+# Keep the debug information for the debuginfo package:
+export CARGO_PROFILE_RELEASE_DEBUG=2
+export CARGO_PROFILE_RELEASE_STRIP=none
+%{?build_rustflags:export RUSTFLAGS="%{build_rustflags}"}
+PG_CONFIG=""
+for candidate in \
+    %{pginstdir}/bin/pg_config \
+    /usr/pgsql-%{pgmajorversion}/bin/pg_config \
+    %{_bindir}/pg_config \
+    %{_bindir}/pg_server_config \
+    %{_bindir}/pg_config-%{pgmajorversion}
+do
+    if [ -n "$candidate" ] && [ -e "$candidate" ]; then
+        PG_CONFIG="$candidate"
+        break
+    fi
+done
+if [ -z "$PG_CONFIG" ]; then
+    PG_CONFIG="$(command -v pg_config || command -v pg_server_config || true)"
+fi
+if [ -z "$PG_CONFIG" ] || [ ! -e "$PG_CONFIG" ]; then
+    echo "pg_config not found for PostgreSQL %{pgmajorversion}" >&2
+    ls -l %{_bindir}/pg_*config* /usr/pgsql-%{pgmajorversion}/bin/pg_config 2>/dev/null || true
+    exit 1
+fi
+export PATH="$(dirname "$PG_CONFIG"):$PATH"
+cargo-pgrx-{{ pgrx_series }} pgrx init --pg%{pgmajorversion}="$PG_CONFIG"
+cargo-pgrx-{{ pgrx_series }} pgrx package --pg-config "$PG_CONFIG"
+
+%install
+rm -rf %{buildroot}
+mkdir -p %{buildroot}
+cp -a target/release/*-pg%{pgmajorversion}/. %{buildroot}/
+{% if extra_data_files -%}
+PG_CONFIG=""
+for candidate in \
+    %{pginstdir}/bin/pg_config \
+    /usr/pgsql-%{pgmajorversion}/bin/pg_config \
+    %{_bindir}/pg_config \
+    %{_bindir}/pg_server_config \
+    %{_bindir}/pg_config-%{pgmajorversion}
+do
+    if [ -n "$candidate" ] && [ -e "$candidate" ]; then
+        PG_CONFIG="$candidate"
+        break
+    fi
+done
+if [ -z "$PG_CONFIG" ]; then
+    PG_CONFIG="$(command -v pg_config || command -v pg_server_config || true)"
+fi
+SHAREDIR="$("$PG_CONFIG" --sharedir)"
+{% for item in extra_data_files -%}
+install -d -m 0755 "%{buildroot}${SHAREDIR}/{{ item.dest }}"
+install -p -m 0644 {{ item.sources | join(' ') }} "%{buildroot}${SHAREDIR}/{{ item.dest }}/"
+{% endfor -%}
+{% endif -%}
+find %{buildroot} -not -type d | sed "s|^%{buildroot}||" | sort > pgrx-installed.files
+{% if extra_data_files -%}
+{% for item in extra_data_files -%}
+printf '%%dir %s\n' "${SHAREDIR}/{{ item.dest }}" >> pgrx-installed.files
+{% endfor -%}
+{% endif %}
+
+%files -f pgrx-installed.files
+{% if license_files %}%license {{ license_files | join(' ') }}
+{% endif %}
+%changelog
+* Mon Nov 23 2026 pgrx-builder <pgrx-builder@localhost> - {{ version }}-1
+- Automated pgrx extension package via pgrx-builder.

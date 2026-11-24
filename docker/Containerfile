@@ -1,0 +1,51 @@
+FROM fedora:latest
+
+RUN dnf -y update \
+    && dnf -y install \
+        mock \
+        mock-core-configs \
+        rpm-build \
+        rpmdevtools \
+        createrepo_c \
+        rpmlint \
+        python3 \
+        python3-pip \
+        rust \
+        cargo \
+        rustfmt \
+        clang \
+        clang-devel \
+        gcc \
+        xz \
+        tar \
+        git \
+        curl \
+        findutils \
+    && dnf clean all
+
+# mock group is created by the mock package. Keep a dedicated builder user
+# for unprivileged mock runs, while remaining usable as root --privileged.
+RUN useradd --create-home --shell /bin/bash --groups mock builder \
+    && mkdir -p /var/lib/mock /var/cache/mock \
+    && chown -R root:mock /var/lib/mock /var/cache/mock \
+    && chmod 2775 /var/lib/mock /var/cache/mock
+
+WORKDIR /workspace
+COPY pyproject.toml /workspace/pyproject.toml
+COPY src /workspace/src
+COPY templates /workspace/templates
+COPY configs /workspace/configs
+COPY mock-configs /workspace/mock-configs
+COPY tests /workspace/tests
+
+RUN python3 -m venv /opt/pgrx-builder \
+    && /opt/pgrx-builder/bin/pip install --upgrade pip \
+    && /opt/pgrx-builder/bin/pip install --no-cache-dir -e "/workspace[dev]"
+
+ENV PATH="/opt/pgrx-builder/bin:${PATH}"
+
+# Default to root so privileged/mock workflows work without extra flags.
+# Switch to builder (gid mock) when running mock as a non-root user:
+#   podman run --user builder ...
+USER root
+WORKDIR /workspace

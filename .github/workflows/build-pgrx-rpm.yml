@@ -1,0 +1,83 @@
+name: build-pgrx-rpm
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      config_path:
+        description: Path to the extension YAML config
+        required: true
+        default: configs/postgresql_anonymizer.yaml
+        type: string
+
+env:
+  CONFIG_PATH: ${{ github.event.inputs.config_path || 'configs/postgresql_anonymizer.yaml' }}
+  IMAGE: pgrx-rpm-builder:latest
+
+jobs:
+  validate:
+    name: pytest and pipeline dry-run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build pgrx-rpm-builder image
+        run: docker build -t "$IMAGE" -f docker/Containerfile .
+
+      - name: Run unit tests
+        run: docker run --rm -v "$PWD":/workspace -w /workspace "$IMAGE" python3 -m pytest -q
+
+      - name: Pipeline dry-run
+        run: >
+          docker run --rm
+          -v "$PWD":/workspace
+          -w /workspace
+          "$IMAGE"
+          pgrx-builder pipeline
+          --config "$CONFIG_PATH"
+          --workdir /workspace/work
+          --dry-run
+
+      - name: Upload dry-run artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-dry-run
+          path: |
+            work/summary.json
+            work/**/*.spec
+            work/**/*.cfg
+          if-no-files-found: ignore
+
+  build-rpm:
+    name: mock RPM pipeline (workflow_dispatch)
+    needs: validate
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build pgrx-rpm-builder image
+        run: docker build -t "$IMAGE" -f docker/Containerfile .
+
+      - name: Run full pipeline in privileged mock
+        run: >
+          docker run --rm --privileged
+          -v "$PWD":/workspace
+          -v mock-cache:/var/cache/mock
+          -w /workspace
+          "$IMAGE"
+          pgrx-builder pipeline
+          --config "$CONFIG_PATH"
+          --workdir /workspace/work
+
+      - name: Upload RPMs and summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pgrx-rpms
+          path: |
+            work/summary.json
+            work/**/*.rpm
+          if-no-files-found: ignore
