@@ -114,6 +114,8 @@ def run_mock_rebuild(mock_cfg: str | Path, srpm_path: str | Path, result_dir: st
     """Rebuild an SRPM with mock and return binary RPMs from the result dir."""
     result_dir = Path(result_dir)
     result_dir.mkdir(parents=True, exist_ok=True)
+    for stale_rpm in result_dir.glob("*.rpm"):
+        stale_rpm.unlink()
     cmd = [
         "mock",
         "-r",

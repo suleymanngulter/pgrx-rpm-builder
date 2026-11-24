@@ -120,7 +120,7 @@ install -p -m 0644 {{ item.sources | join(' ') }} "%{buildroot}${SHAREDIR}/{{ it
 find %{buildroot} -not -type d | sed "s|^%{buildroot}||" | sort > pgrx-installed.files
 {% if extra_data_files -%}
 {% for item in extra_data_files -%}
-printf '%%dir %s\n' "${SHAREDIR}/{{ item.dest }}" >> pgrx-installed.files
+echo "%dir ${SHAREDIR}/{{ item.dest }}" >> pgrx-installed.files
 {% endfor -%}
 {% endif %}
 

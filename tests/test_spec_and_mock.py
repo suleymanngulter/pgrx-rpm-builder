@@ -158,7 +158,7 @@ def test_render_extension_spec_lockfile_patch_extra_data_and_default_msrv(tmp_pa
     assert 'sed -i \'/^name = "anon"$/{n;s/^version = ".*"/version = "%{version}"/;}\' Cargo.lock' in text
     assert 'install -d -m 0755 "%{buildroot}${SHAREDIR}/extension/anon"' in text
     assert 'install -p -m 0644 data/*.csv data/en_US/fake/*.csv "%{buildroot}${SHAREDIR}/extension/anon/"' in text
-    assert 'printf \'%%dir %s\\n\' "${SHAREDIR}/extension/anon" >> pgrx-installed.files' in text
+    assert 'echo "%dir ${SHAREDIR}/extension/anon" >> pgrx-installed.files' in text
 
 
 def test_ensure_localrepo_skips_copy_when_source_is_already_in_repo(
@@ -240,3 +240,31 @@ def test_run_rpmlint_filtered_raises_on_real_errors(monkeypatch) -> None:
         raise AssertionError("expected RpmlintError")
     except RpmlintError as exc:
         assert "unpackaged-files" in str(exc)
+
+
+def test_run_mock_rebuild_removes_stale_rpms(tmp_path: Path, monkeypatch) -> None:
+    from pgrx_builder.mock_ops import run_mock_rebuild
+
+    result_dir = tmp_path / "results"
+    result_dir.mkdir()
+    stale = result_dir / "postgresql17-anonymizer-3.2.2-1.fc45.x86_64.rpm"
+    stale.write_bytes(b"stale")
+    fresh = result_dir / "postgresql_anonymizer_17-3.2.2-1.fc45.x86_64.rpm"
+    cfg = tmp_path / "chained.cfg"
+    cfg.write_text("", encoding="utf-8")
+    srpm = tmp_path / "pkg.src.rpm"
+    srpm.write_bytes(b"")
+
+    class Result:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(cmd, check=False, capture_output=True, text=True):
+        assert not stale.exists()
+        fresh.write_bytes(b"fresh")
+        return Result()
+
+    monkeypatch.setattr("pgrx_builder.mock_ops.subprocess.run", fake_run)
+    rpms = run_mock_rebuild(cfg, srpm, result_dir)
+    assert rpms == [fresh]
