@@ -24,30 +24,30 @@ def test_build_chroot_test_script_contains_anonymizer_sql() -> None:
         config["smoke_test_sql"],
     )
 
-    assert 'if [ -x "/usr/pgsql-17/bin/initdb" ]; then' in script
     assert 'PG_BIN="/usr/pgsql-17/bin"' in script
-    assert "pg_config --bindir" in script
-    assert 'PG_BIN="/usr/bin"' in script
+    assert 'if [ ! -x "$PG_BIN/initdb" ]; then' in script
     assert "mktemp -d /tmp/pgrx-smoke-XXXXXX" in script
-    assert "chown postgres:postgres \"$PGDATA\"" in script
+    assert 'chown postgres:postgres "$PGDATA"' in script
     assert ": > /tmp/pg-smoke.log" in script
     assert "chown postgres:postgres /tmp/pg-smoke.log" in script
     assert "trap cleanup EXIT" in script
-    assert 'su - postgres -c "$PG_BIN/initdb -D $PGDATA"' in script
-    assert 'su - postgres -c "$PG_BIN/pg_ctl -D $PGDATA -m fast stop' in script
+    assert 'su -s /bin/bash - postgres -c "$PG_BIN/initdb --locale=C --encoding=UTF8 -D $PGDATA"' in script
+    assert 'su -s /bin/bash - postgres -c "$PG_BIN/pg_ctl -D $PGDATA -m fast stop' in script
     assert "shared_preload_libraries = 'anon'" in script
     assert "ON_ERROR_STOP=1" in script
     assert "CREATE EXTENSION IF NOT EXISTS anon CASCADE;" in script
     assert "SELECT anon.init();" in script
-    assert "su - postgres -c \"$PG_BIN/pg_ctl -D $PGDATA -l /tmp/pg-smoke.log -o '-k /tmp' start\"" in script
-    assert 'su - postgres -c "$PG_BIN/psql -h /tmp -U postgres -v ON_ERROR_STOP=1"' in script
+    assert "SELECT anon.fake_first_name();" in script
+    assert "SELECT anon.partial('abcdef', 1, '***', 1);" in script
+    assert "SELECT anon.hash('secret');" in script
+    assert 'su -s /bin/bash - postgres -c "$PG_BIN/pg_ctl -D $PGDATA -l /tmp/pg-smoke.log -o \'-k /tmp\' start"' in script
+    assert 'su -s /bin/bash - postgres -c "$PG_BIN/psql -h /tmp -U postgres -a -v ON_ERROR_STOP=1"' in script
 
 
 def test_build_chroot_test_script_omits_preload_when_empty() -> None:
     script = build_chroot_test_script(18, [], "SELECT 1;")
     assert "shared_preload_libraries" not in script
     assert 'PG_BIN="/usr/pgsql-18/bin"' in script
-    assert 'if [ -x "/usr/pgsql-18/bin/initdb" ]; then' in script
     assert "SELECT 1;" in script
 
 
@@ -101,12 +101,12 @@ def test_run_smoke_test_dry_run_does_not_invoke_mock(monkeypatch) -> None:
     assert "shared_preload_libraries = 'anon'" in script
 
 
-def test_run_smoke_test_calls_install_then_chroot(monkeypatch, tmp_path: Path) -> None:
+def test_run_smoke_test_calls_install_then_chroot_and_writes_log(monkeypatch, tmp_path: Path) -> None:
     recorded: list[list[str]] = []
 
     class Result:
         returncode = 0
-        stdout = ""
+        stdout = "SELECT anon.partial('abcdef', 1, '***', 1);\n partial \n---------\n a***f\n"
         stderr = ""
 
     def fake_run(cmd, check=False, capture_output=True, text=True):
@@ -114,13 +114,25 @@ def test_run_smoke_test_calls_install_then_chroot(monkeypatch, tmp_path: Path) -
         return Result()
 
     monkeypatch.setattr("pgrx_builder.smoke_test.subprocess.run", fake_run)
-    rpm = tmp_path / "postgresql17-anonymizer-3.2.2-1.x86_64.rpm"
+    rpm = tmp_path / "postgresql_anonymizer_17-3.2.2-1.x86_64.rpm"
     rpm.write_bytes(b"")
     cfg = tmp_path / "chained.cfg"
     cfg.write_text("include('base.cfg')\n", encoding="utf-8")
+    smoke_log = tmp_path / "smoke-test.log"
 
-    run_smoke_test(cfg, 17, [rpm], ["anon"], "SELECT anon.init();", dry_run=False)
+    out = run_smoke_test(
+        cfg,
+        17,
+        [rpm],
+        ["anon"],
+        "SELECT anon.init();",
+        dry_run=False,
+        output_log_path=smoke_log,
+    )
 
+    assert "a***f" in out
+    assert smoke_log.is_file()
+    assert "a***f" in smoke_log.read_text(encoding="utf-8")
     assert len(recorded) == 2
     install_cmd, chroot_cmd = recorded
     assert install_cmd[:7] == [
@@ -150,8 +162,6 @@ def test_run_smoke_test_calls_install_then_chroot(monkeypatch, tmp_path: Path) -
 
 
 def test_run_smoke_test_includes_postgres_log_on_failure(monkeypatch, tmp_path: Path) -> None:
-    calls = {"n": 0}
-
     class Result:
         def __init__(self, returncode: int, stdout: str = "", stderr: str = "") -> None:
             self.returncode = returncode
@@ -159,7 +169,6 @@ def test_run_smoke_test_includes_postgres_log_on_failure(monkeypatch, tmp_path: 
             self.stderr = stderr
 
     def fake_run(cmd, check=False, capture_output=True, text=True):
-        calls["n"] += 1
         if "--install" in cmd:
             return Result(0)
         if cmd[-2:] == ["cat", "/tmp/pg-smoke.log"]:

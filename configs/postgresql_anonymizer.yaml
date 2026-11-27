@@ -1,8 +1,14 @@
+# Pinned intentionally to the initial PGDG Wiki reference version (3.2.2 / pgrx 0.19.1).
 name: postgresql_anonymizer
 version: "3.2.2"
+packager: "Süleyman Gülter <suleymangulter2@gmail.com>"
+summary: Anonymization and data masking extension for PostgreSQL
 homepage: https://gitlab.com/dalibo/postgresql_anonymizer
 source_url: https://gitlab.com/dalibo/postgresql_anonymizer/-/archive/3.2.2/postgresql_anonymizer-3.2.2.tar.gz
+# NOTE: Final PGDG vendor tarball hosting URL awaits maintainer confirmation.
+vendor_base_url: https://download.postgresql.org/pub/repos/yum/rust-sources
 # local_source: /path/to/tarball-or-unpacked-crate
+upgrade_note: "In-place upgrade from 1.x is not supported; the extension must be recreated in existing databases."
 pg_versions: [17, 18]
 distros:
   - fedora-45
@@ -15,4 +21,9 @@ extra_data_files:
     sources:
       - data/*.csv
       - data/en_US/fake/*.csv
-smoke_test_sql: "CREATE EXTENSION IF NOT EXISTS anon CASCADE; SELECT anon.init();"
+smoke_test_sql: |
+  CREATE EXTENSION IF NOT EXISTS anon CASCADE;
+  SELECT anon.init();
+  SELECT anon.fake_first_name();
+  SELECT anon.partial('abcdef', 1, '***', 1);
+  SELECT anon.hash('secret');

@@ -1,0 +1,3 @@
+# Recognize PGDG target %dist suffixes (Fedora, RHEL/EL, Amazon Linux, openSUSE/SLES)
+# when validating %changelog EVR (e.g. 3.2.2-1PGDG) against Release: 1PGDG%{?dist}.
+ReleaseExtension = '\.(fc\d+|rhe?l\d+(\.\d+)?|el\d+(_\d+)?|amzn\d+|suse\.lp\d+(\.\d+)?|lp\d+(\.\d+)?|sles?\d+(\.\d+)?)(?=\.|$)'

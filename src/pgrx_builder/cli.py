@@ -182,7 +182,7 @@ def test_cmd(
     if not rpms and not dry_run:
         raise click.ClickException(f"No binary RPMs found in {rpm_dir}")
     try:
-        script = run_smoke_test(
+        output = run_smoke_test(
             mock_cfg,
             pg_version,
             rpms,
@@ -193,8 +193,10 @@ def test_cmd(
     except SmokeTestError as exc:
         raise click.ClickException(str(exc)) from exc
     if dry_run:
-        click.echo(script)
+        click.echo(output)
         return
+    if output:
+        click.echo(output)
     click.echo("Smoke test passed.")
 
 

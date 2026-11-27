@@ -34,16 +34,19 @@ from pgrx_builder.mock_ops import (
 from pgrx_builder.smoke_test import SmokeTestError, run_smoke_test
 from pgrx_builder.spec_gen import render_cargo_pgrx_spec, render_extension_spec, templates_dir
 
+# Offline fallback table used only when mock/dnf dynamic repoquery is unavailable
+# (e.g. unit tests or --dry-run outside the builder container).
 DISTRO_RUST_VERSIONS: dict[str, str] = {
-    "fedora-43": "1.98",
-    "fedora-44": "1.98",
-    "fedora-45": "1.98",
-    "al2023": "1.98",
+    "fedora-43": "1.100",
+    "fedora-44": "1.100",
+    "fedora-45": "1.100",
+    "al2023": "1.99",
     "sles-16": "1.98",
-    "el8": "1.88",
-    "el9": "1.92",
-    "el10": "1.92",
-    "sles-15": "1.77",
+    "leap-16": "1.98",
+    "el8": "1.97",
+    "el9": "1.97",
+    "el10": "1.97",
+    "sles-15": "1.94",
 }
 
 PrepareFn = Callable[[Path, Path], dict[str, Any]]
@@ -76,10 +79,100 @@ def parse_rust_version(value: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
-def check_distro_msrv(distro: str, msrv: str) -> MsrvDecision:
+def query_mock_rust_version(
+    distro: str,
+    mock_cfg: str | Path | None = None,
+) -> str | None:
+    """Query the live Rust package version configured in a mock profile via ``dnf repoquery``."""
+    if shutil.which("mock") is None or shutil.which("dnf") is None:
+        return None
+    try:
+        cfg_path = Path(mock_cfg).resolve() if mock_cfg else resolve_base_mock_cfg(distro).resolve()
+    except PipelineError:
+        return None
+    if not cfg_path.is_file():
+        return None
+
+    dump_res = subprocess.run(
+        ["mock", "-r", str(cfg_path), "--debug-config-expanded"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if dump_res.returncode != 0 or not dump_res.stdout:
+        return None
+
+    ns: dict[str, Any] = {
+        "config_opts": {
+            "plugin_conf": {
+                "bind_mount_opts": {"dirs": []},
+                "yum_cache_opts": {},
+                "root_cache_opts": {},
+            }
+        }
+    }
+    for block in dump_res.stdout.split("\nconfig_opts["):
+        stmt = block if block.startswith("config_opts[") else "config_opts[" + block
+        try:
+            exec(stmt, {}, ns)  # noqa: S102 - trusted local mock config output
+        except Exception:
+            continue
+
+    config_opts = ns.get("config_opts") or {}
+    dnf_conf = str(config_opts.get("dnf.conf") or "")
+    if not dnf_conf.strip():
+        return None
+    releasever = str(config_opts.get("releasever") or "")
+    arch = str(config_opts.get("target_arch") or "x86_64")
+
+    with tempfile.TemporaryDirectory(prefix="pgrx-repoquery-") as td:
+        conf_path = Path(td) / "dnf.conf"
+        conf_path.write_text(dnf_conf, encoding="utf-8")
+        cmd = [
+            "dnf",
+            "-c",
+            str(conf_path),
+            f"--installroot={Path(td) / 'root'}",
+            f"--forcearch={arch}",
+            "--setopt=reposdir=/dev/null",
+            "--setopt=gpgcheck=0",
+            "--setopt=repo_gpgcheck=0",
+        ]
+        if releasever:
+            cmd.append(f"--releasever={releasever}")
+        cmd.extend(
+            [
+                "repoquery",
+                "--quiet",
+                "--latest-limit=1",
+                "--qf",
+                "%{version}",
+                "rust",
+            ]
+        )
+        rq_res = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        if rq_res.returncode != 0:
+            return None
+        lines = [line.strip() for line in (rq_res.stdout or "").splitlines() if line.strip()]
+        if not lines:
+            return None
+        return lines[-1]
+
+
+def check_distro_msrv(
+    distro: str,
+    msrv: str,
+    *,
+    dynamic: bool = False,
+    mock_cfg: str | Path | None = None,
+) -> MsrvDecision:
     """Return whether ``distro`` ships a Rust new enough for ``msrv``."""
     msrv_text = str(msrv).strip()
-    distro_rust = DISTRO_RUST_VERSIONS.get(distro)
+    distro_rust: str | None = None
+    if dynamic:
+        distro_rust = query_mock_rust_version(distro, mock_cfg=mock_cfg)
+    if distro_rust is None:
+        distro_rust = DISTRO_RUST_VERSIONS.get(distro)
     if distro_rust is None:
         return MsrvDecision(
             distro=distro,
@@ -149,13 +242,15 @@ def execute_prepare(config_path: str | Path, outdir: str | Path) -> dict[str, An
         vendor_name = f"{name}-{version}-vendor.tar.xz"
         vendor_path = outdir / vendor_name
         print(f"Creating vendor tarball {vendor_path}")
-        create_vendor_tarball(
-            source_dir,
-            vendor_path,
-            locked=not analysis.lockfile_patched,
-        )
+        try:
+            create_vendor_tarball(source_dir, vendor_path, locked=True)
+        except subprocess.CalledProcessError:
+            create_vendor_tarball(source_dir, vendor_path, locked=False)
         print("Auditing licenses (offline cargo tree)")
-        licenses = audit_licenses(source_dir)
+        licenses = audit_licenses(
+            source_dir,
+            root_license=str(config["license"]).strip() if config.get("license") else None,
+        )
         license_files = detect_license_files(source_dir)
         effective_msrv = resolve_effective_msrv(
             source_dir,
@@ -163,7 +258,7 @@ def execute_prepare(config_path: str | Path, outdir: str | Path) -> dict[str, An
             pgrx_version=analysis.pgrx_version,
         )
 
-    meta = {
+    meta: dict[str, Any] = {
         "name": name,
         "crate_name": analysis.name,
         "version": version,
@@ -178,6 +273,8 @@ def execute_prepare(config_path: str | Path, outdir: str | Path) -> dict[str, An
         "vendor_tarball": vendor_name,
         "spec_license_comment": licenses.spec_comment,
     }
+    if config.get("vendor_base_url"):
+        meta["vendor_base_url"] = str(config["vendor_base_url"]).strip()
     meta_path = outdir / "build-meta.json"
     meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"Wrote {meta_path}")
@@ -214,7 +311,17 @@ def execute_build(
     for path in (specs_dir, sources_dir, srpms_dir, localrepo_dir, mock_cfg_dir, results_dir):
         path.mkdir(parents=True, exist_ok=True)
 
-    cargo_spec = render_cargo_pgrx_spec(meta, specs_dir / f"{meta['cargo_pgrx_pkg']}.spec")
+    cargo_audit_cache = localrepo_dir / f"{meta['cargo_pgrx_pkg']}-{meta['pgrx_version']}-audit.json"
+    cargo_render_meta = dict(meta)
+    if cargo_audit_cache.is_file():
+        cached_audit = json.loads(cargo_audit_cache.read_text(encoding="utf-8"))
+        cargo_render_meta.update(cached_audit)
+
+    cargo_spec = render_cargo_pgrx_spec(
+        cargo_render_meta,
+        specs_dir / f"{meta['cargo_pgrx_pkg']}.spec",
+        config=config,
+    )
     ext_spec = render_extension_spec(
         config,
         meta,
@@ -225,7 +332,7 @@ def execute_build(
     print(f"Wrote {ext_spec}")
 
     base_cfg = resolve_base_mock_cfg(distro)
-    root_name = f"{config['name']}-{distro}-pg{pg_version}"
+    root_name = f"pgdg-{distro}-pg{pg_version}-x86_64"
     chained_cfg = generate_chained_mock_cfg(
         base_cfg,
         localrepo_dir,
@@ -243,16 +350,24 @@ def execute_build(
         print(f"{meta['cargo_pgrx_pkg']} not in localrepo; building it first")
         cargo_audit = prepare_cargo_pgrx_sources(meta, sources_dir, workdir)
         if cargo_audit is not None:
-            cargo_meta = {
-                **meta,
+            audit_payload = {
                 "cargo_pgrx_spdx_license": cargo_audit.spdx_license,
                 "cargo_pgrx_spec_license_comment": cargo_audit.spec_comment,
             }
-            cargo_spec = render_cargo_pgrx_spec(cargo_meta, cargo_spec)
+            cargo_audit_cache.write_text(
+                json.dumps(audit_payload, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            cargo_meta = {**meta, **audit_payload}
+            cargo_spec = render_cargo_pgrx_spec(cargo_meta, cargo_spec, config=config)
         cargo_srpm = build_srpm(cargo_spec, sources_dir, srpms_dir)
-        cargo_rpms = run_mock_rebuild(base_cfg, cargo_srpm, results_dir / meta["cargo_pgrx_pkg"])
+        cargo_result_dir = results_dir / str(meta["cargo_pgrx_pkg"])
+        cargo_rpms = run_mock_rebuild(base_cfg, cargo_srpm, cargo_result_dir)
         try:
-            run_rpmlint_filtered(cargo_rpms)
+            run_rpmlint_filtered(
+                [cargo_spec, cargo_srpm, *cargo_rpms],
+                raw_log_path=cargo_result_dir / "rpmlint-raw.log",
+            )
         except RpmlintError as exc:
             raise PipelineError(str(exc)) from exc
         ensure_localrepo(cargo_rpms, localrepo_dir)
@@ -262,9 +377,13 @@ def execute_build(
 
     prepare_extension_sources(config, meta, meta_path.parent, sources_dir)
     ext_srpm = build_srpm(ext_spec, sources_dir, srpms_dir)
-    ext_rpms = run_mock_rebuild(chained_cfg, ext_srpm, results_dir / f"{config['name']}-pg{pg_version}")
+    ext_result_dir = results_dir / f"{config['name']}-pg{pg_version}"
+    ext_rpms = run_mock_rebuild(chained_cfg, ext_srpm, ext_result_dir)
     try:
-        run_rpmlint_filtered(ext_rpms)
+        run_rpmlint_filtered(
+            [ext_spec, ext_srpm, *ext_rpms],
+            raw_log_path=ext_result_dir / "rpmlint-raw.log",
+        )
     except RpmlintError as exc:
         raise PipelineError(str(exc)) from exc
     print("Built RPMs:")
@@ -274,16 +393,19 @@ def execute_build(
     if smoke_test:
         print("Running smoke test in mock chroot")
         try:
-            run_smoke_test(
+            smoke_output = run_smoke_test(
                 chained_cfg,
                 pg_version,
                 ext_rpms,
                 list(config.get("shared_preload_libraries") or []),
                 str(config.get("smoke_test_sql") or "SELECT 1;"),
                 dry_run=False,
+                output_log_path=ext_result_dir / "smoke-test.log",
             )
         except SmokeTestError as exc:
             raise PipelineError(str(exc)) from exc
+        if smoke_output:
+            print(smoke_output)
         print("Smoke test passed.")
 
 
@@ -323,7 +445,7 @@ def run_pipeline(
     msrv = str(meta.get("msrv") or _default_msrv(meta))
     results: list[dict[str, Any]] = []
     for distro in selected_distros:
-        decision = check_distro_msrv(distro, msrv)
+        decision = check_distro_msrv(distro, msrv, dynamic=not dry_run)
         for pg_version in selected_pgs:
             cell_dir = workdir / f"{distro}-pg{pg_version}"
             record: dict[str, Any] = {
@@ -390,7 +512,8 @@ def validate_build_request(config: dict[str, Any], distro: str, pg_version: int)
     distros = [str(item) for item in config.get("distros") or []]
     pgs = [int(item) for item in config.get("pg_versions") or []]
     if distros and distro not in distros:
-        raise PipelineError(f"distro {distro!r} not in config distros: {distros}")
+        if not (distro == "leap-16" and "sles-16" in distros):
+            raise PipelineError(f"distro {distro!r} not in config distros: {distros}")
     if pgs and pg_version not in pgs:
         raise PipelineError(f"pg {pg_version} not in config pg_versions: {pgs}")
 
@@ -401,13 +524,6 @@ def resolve_base_mock_cfg(distro: str) -> Path:
     if cfg.is_file():
         return cfg
     raise PipelineError(f"No mock config for {distro}; expected {cfg}")
-
-
-def extension_short_name(crate_name: str) -> str:
-    name = crate_name
-    if name.startswith("postgresql_"):
-        name = name[len("postgresql_") :]
-    return name.replace("_", "-")
 
 
 def materialize_source(config: dict[str, Any], tmp: Path) -> Path:
@@ -487,10 +603,14 @@ def prepare_extension_sources(
 
 
 def download_url(url: str, dest_dir: Path) -> Path:
-    filename = url.rsplit("/", 1)[-1] or "source.tar.gz"
+    clean_url = url.split("#", 1)[0]
+    if "#/" in url:
+        filename = url.split("#/", 1)[1].rsplit("/", 1)[-1]
+    else:
+        filename = clean_url.rsplit("/", 1)[-1] or "source.tar.gz"
     dest = dest_dir / filename
-    print(f"Downloading {url}")
-    request = urllib.request.Request(url, headers={"User-Agent": "pgrx-builder"})
+    print(f"Downloading {clean_url}")
+    request = urllib.request.Request(clean_url, headers={"User-Agent": "pgrx-builder"})
     with urllib.request.urlopen(request) as response, dest.open("wb") as fh:
         shutil.copyfileobj(response, fh)
     return dest

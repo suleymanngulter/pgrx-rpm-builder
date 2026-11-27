@@ -10,7 +10,6 @@ RPMLINT_ALLOW_SUBSTRINGS = (
     "no-soname",
     "crypto-policy-non-compliance-openssl",
     "spelling-error",
-    "files-duplicated-waste",
 )
 
 
@@ -47,6 +46,10 @@ def build_srpm(spec_path: str | Path, sources_dir: str | Path, output_dir: str |
         detail = (result.stderr or result.stdout).strip()
         raise subprocess.CalledProcessError(result.returncode, cmd, stderr=detail)
 
+    stem = spec_path.stem
+    matching = sorted(output_dir.glob(f"{stem}-*.src.rpm"))
+    if matching:
+        return matching[-1]
     srpms = sorted(output_dir.glob("*.src.rpm"))
     if not srpms:
         raise FileNotFoundError(f"rpmbuild -bs produced no SRPM in {output_dir}")
@@ -183,8 +186,11 @@ def filter_rpmlint_output(output: str) -> list[str]:
     return leftover
 
 
-def run_rpmlint_filtered(rpm_paths: list[str | Path]) -> list[str]:
-    """Run rpmlint and raise if non-allowlisted errors remain."""
+def run_rpmlint_filtered(
+    rpm_paths: list[str | Path],
+    raw_log_path: str | Path | None = None,
+) -> list[str]:
+    """Run rpmlint on specs/SRPMs/RPMs, optionally write full raw output, and raise on unallowlisted errors."""
     paths = [str(Path(path)) for path in rpm_paths]
     if not paths:
         raise FileNotFoundError("No RPMs given to rpmlint")
@@ -194,7 +200,13 @@ def run_rpmlint_filtered(rpm_paths: list[str | Path]) -> list[str]:
         capture_output=True,
         text=True,
     )
-    leftover = filter_rpmlint_output((result.stdout or "") + "\n" + (result.stderr or ""))
+    raw_parts = [part for part in (result.stdout, result.stderr) if part]
+    raw_output = "\n".join(raw_parts)
+    if raw_log_path is not None:
+        log_file = Path(raw_log_path)
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        log_file.write_text(raw_output + ("\n" if raw_output and not raw_output.endswith("\n") else ""), encoding="utf-8")
+    leftover = filter_rpmlint_output(raw_output)
     errors = [line for line in leftover if _is_error_line(line)]
     if errors:
         raise RpmlintError("rpmlint reported errors:\n" + "\n".join(errors))
@@ -215,4 +227,9 @@ def _is_error_line(line: str) -> bool:
 
 
 def _is_allowlisted(line: str) -> bool:
-    return any(token in line for token in RPMLINT_ALLOW_SUBSTRINGS)
+    if any(token in line for token in RPMLINT_ALLOW_SUBSTRINGS):
+        return True
+    pkg_part = line.split(":", 1)[0]
+    if "files-duplicated-waste" in line and "-debugsource" in pkg_part:
+        return True
+    return False

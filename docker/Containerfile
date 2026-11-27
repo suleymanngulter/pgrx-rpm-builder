@@ -35,6 +35,7 @@ COPY pyproject.toml /workspace/pyproject.toml
 COPY src /workspace/src
 COPY templates /workspace/templates
 COPY configs /workspace/configs
+COPY configs/rpmlint-pgdg.toml /etc/xdg/rpmlint/zz-pgdg.toml
 COPY mock-configs /workspace/mock-configs
 COPY tests /workspace/tests
 

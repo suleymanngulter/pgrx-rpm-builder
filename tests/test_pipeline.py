@@ -16,30 +16,36 @@ MIN_CONFIG = {
 }
 
 
-def test_check_distro_msrv_fedora_passes() -> None:
-    for distro in ("fedora-43", "fedora-44", "fedora-45", "al2023", "sles-16"):
+def test_check_distro_msrv_passes_modern_distros() -> None:
+    for distro in ("fedora-43", "fedora-44", "fedora-45", "al2023", "sles-16", "el9", "el10"):
         decision = check_distro_msrv(distro, "1.96")
         assert decision.skipped is False
-        assert decision.distro_rust == "1.98"
         assert decision.status == "ok"
 
 
-def test_check_distro_msrv_el9_and_sles15_skip_under_1_96() -> None:
-    el8 = check_distro_msrv("el8", "1.96")
-    el9 = check_distro_msrv("el9", "1.96")
-    el10 = check_distro_msrv("el10", "1.96")
-    sles15 = check_distro_msrv("sles-15", "1.96")
-    assert el8.skipped is True
+def test_check_distro_msrv_dynamic_repoquery_overrides_fallback(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "pgrx_builder.pipeline.query_mock_rust_version",
+        lambda distro, mock_cfg=None: "1.92.0" if distro == "el9" else "1.99.1",
+    )
+    el9 = check_distro_msrv("el9", "1.96", dynamic=True)
     assert el9.skipped is True
-    assert el10.skipped is True
-    assert sles15.skipped is True
+    assert el9.distro_rust == "1.92.0"
     assert el9.reason == "skipped (MSRV)"
+
+    fc45 = check_distro_msrv("fedora-45", "1.96", dynamic=True)
+    assert fc45.skipped is False
+    assert fc45.distro_rust == "1.99.1"
+
+
+def test_check_distro_msrv_sles15_skips_under_1_96() -> None:
+    sles15 = check_distro_msrv("sles-15", "1.96")
+    assert sles15.skipped is True
     assert sles15.reason == "skipped (MSRV)"
-    assert el9.distro_rust == "1.92"
-    assert sles15.distro_rust == "1.77"
+    assert sles15.distro_rust == "1.94"
 
 
-def test_run_pipeline_dry_run_writes_summary(tmp_path: Path, monkeypatch) -> None:
+def test_run_pipeline_dry_run_writes_summary(tmp_path: Path) -> None:
     config_path = tmp_path / "ext.yaml"
     config_path.write_text(yaml.safe_dump(MIN_CONFIG), encoding="utf-8")
     workdir = tmp_path / "work"
@@ -54,11 +60,11 @@ def test_run_pipeline_dry_run_writes_summary(tmp_path: Path, monkeypatch) -> Non
             "pgrx_series": "0.19",
             "cargo_pgrx_pkg": "cargo-pgrx019",
             "msrv": "1.96",
-            "spdx_license": "MIT",
-            "license_breakdown": {"MIT": 1},
+            "spdx_license": "MIT AND PostgreSQL",
+            "license_breakdown": {"MIT": 1, "PostgreSQL": 1},
             "lockfile_patched": False,
             "vendor_tarball": "postgresql_anonymizer-3.2.2-vendor.tar.xz",
-            "spec_license_comment": "# MIT\n",
+            "spec_license_comment": "# MIT AND PostgreSQL\n",
         }
         (outdir / "build-meta.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
         (outdir / meta["vendor_tarball"]).write_bytes(b"")
@@ -81,12 +87,11 @@ def test_run_pipeline_dry_run_writes_summary(tmp_path: Path, monkeypatch) -> Non
     assert summary_path.is_file()
     on_disk = json.loads(summary_path.read_text(encoding="utf-8"))
     assert on_disk == summary
-    assert summary["passed"] == 1
-    assert summary["skipped"] == 2
+    assert summary["passed"] == 2
+    assert summary["skipped"] == 1
     assert summary["failed"] == 0
     statuses = {(item["distro"], item["pg"], item["status"]) for item in summary["results"]}
     assert ("fedora-45", 17, "passed") in statuses
-    assert ("el9", 17, "skipped") in statuses
+    assert ("el9", 17, "passed") in statuses
     assert ("sles-15", 17, "skipped") in statuses
-    assert builds == [("fedora-45", 17)]
-    assert all(item.get("reason") == "skipped (MSRV)" for item in summary["results"] if item["status"] == "skipped")
+    assert builds == [("fedora-45", 17), ("el9", 17)]

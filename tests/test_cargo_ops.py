@@ -5,6 +5,7 @@ from pgrx_builder.cargo_ops import (
     audit_licenses,
     cargo_pgrx_pkg,
     combine_spdx_licenses,
+    detect_license_spdx_from_files,
     fix_cargo_lock,
     normalize_spdx_expression,
     pgrx_series,
@@ -36,6 +37,18 @@ version = "3.2.0-dev"
 dependencies = [
  "pgrx",
 ]
+"""
+
+POSTGRESQL_LICENSE_TEXT = """\
+The PostgreSQL License
+===============================================================================
+
+Copyright (c) 2018-2026, DALIBO SCOP
+
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose, without fee, and without a written agreement
+is hereby granted, provided that the above copyright notice and this paragraph
+and the following two paragraphs appear in all copies.
 """
 
 
@@ -123,6 +136,27 @@ def test_audit_licenses_normalizes_and_deduplicates(tmp_path: Path, monkeypatch)
 
     assert audit.spdx_license == "(Apache-2.0 OR MIT) AND (MIT OR Unlicense) AND Unicode-3.0"
     assert audit.license_breakdown["(Apache-2.0 OR MIT)"] == 2
+
+
+def test_audit_licenses_infers_postgresql_from_license_md_when_manifest_omits_license(
+    tmp_path: Path, monkeypatch
+) -> None:
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "anon"\nversion = "3.2.2"\nedition = "2024"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "LICENSE.md").write_text(POSTGRESQL_LICENSE_TEXT, encoding="utf-8")
+
+    class Result:
+        stdout = "\n".join(["", "MIT", "Apache-2.0 OR MIT"])
+
+    monkeypatch.setattr("pgrx_builder.cargo_ops._run", lambda *args, **kwargs: Result())
+    assert detect_license_spdx_from_files(tmp_path) == "PostgreSQL"
+
+    audit = audit_licenses(tmp_path)
+    assert audit.license_breakdown["PostgreSQL"] == 1
+    assert "PostgreSQL" in audit.spdx_license
+    assert audit.spdx_license == "(Apache-2.0 OR MIT) AND MIT AND PostgreSQL"
 
 
 def test_resolve_effective_msrv_uses_vendor_and_pgrx_floor(tmp_path: Path) -> None:

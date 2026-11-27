@@ -166,7 +166,78 @@ def create_vendor_tarball(
     return output_path
 
 
-def audit_licenses(source_dir: str | Path) -> LicenseAudit:
+def detect_license_spdx_from_files(source_dir: str | Path) -> str | None:
+    """Infer an SPDX identifier from root LICENSE*/COPYING* files when Cargo.toml omits license."""
+    root = Path(source_dir)
+    if not root.is_dir():
+        return None
+
+    candidates = sorted(
+        entry
+        for entry in root.iterdir()
+        if entry.is_file() and entry.name.lower().startswith(("license", "copying"))
+    )
+    found: list[str] = []
+    for path in candidates:
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        lowered = re.sub(r"\s+", " ", raw.lower())
+        if (
+            "the postgresql license" in lowered
+            or (
+                "permission to use, copy, modify, and distribute this software and its documentation"
+                in lowered
+                and "without a written agreement" in lowered
+            )
+        ):
+            found.append("PostgreSQL")
+        elif "apache license" in lowered and "version 2.0" in lowered:
+            found.append("Apache-2.0")
+        elif "permission is hereby granted, free of charge, to any person obtaining a copy" in lowered:
+            found.append("MIT")
+        elif "mozilla public license version 2.0" in lowered:
+            found.append("MPL-2.0")
+        elif "redistribution and use in source and binary forms" in lowered:
+            if "neither the name of" in lowered:
+                found.append("BSD-3-Clause")
+            else:
+                found.append("BSD-2-Clause")
+        elif "permission to use, copy, modify, and/or distribute this software for any purpose" in lowered:
+            found.append("ISC")
+
+    if not found:
+        return None
+    return combine_spdx_licenses(found)
+
+
+def _manifest_license(source_dir: Path) -> str | None:
+    cargo_toml_path = source_dir / "Cargo.toml"
+    if not cargo_toml_path.is_file():
+        return None
+    try:
+        cargo_toml = _load_toml(cargo_toml_path)
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    pkg = cargo_toml.get("package")
+    if isinstance(pkg, Mapping):
+        lic = pkg.get("license")
+        if isinstance(lic, str) and lic.strip():
+            return lic.strip()
+        if isinstance(lic, Mapping) and lic.get("workspace"):
+            ws = cargo_toml.get("workspace")
+            if isinstance(ws, Mapping) and isinstance(ws.get("package"), Mapping):
+                ws_lic = ws["package"].get("license")
+                if isinstance(ws_lic, str) and ws_lic.strip():
+                    return ws_lic.strip()
+    return None
+
+
+def audit_licenses(
+    source_dir: str | Path,
+    root_license: str | None = None,
+) -> LicenseAudit:
     """Collect unique SPDX licenses from an offline ``cargo tree`` of vendored sources."""
     source_dir = Path(source_dir)
     with _vendored_cargo_config(source_dir):
@@ -193,6 +264,11 @@ def audit_licenses(source_dir: str | Path) -> LicenseAudit:
         license_expr = raw_line.replace(" (*)", "").strip()
         if license_expr:
             counts[normalize_spdx_expression(license_expr)] += 1
+
+    if _manifest_license(source_dir) is None:
+        fallback = (root_license or "").strip() or detect_license_spdx_from_files(source_dir)
+        if fallback:
+            counts[normalize_spdx_expression(fallback)] += 1
 
     breakdown = dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
     spdx_license = combine_spdx_licenses(counts)
@@ -387,12 +463,6 @@ def combine_spdx_licenses(expressions: list[str] | set[str] | Counter[str]) -> s
     return " AND ".join(sorted(conjuncts))
 
 
-def _spdx_atom(expr: str) -> str:
-    if expr.startswith("(") or re.search(r"\s", expr):
-        return expr if expr.startswith("(") else f"({expr})"
-    return expr
-
-
 def _spec_license_comment(breakdown: Mapping[str, int], spdx_license: str) -> str:
     lines = [
         "# License audit from `cargo tree --offline --frozen` (normal+build, linux-gnu).",
@@ -426,6 +496,7 @@ def _vendored_cargo_config(source_dir: Path) -> Iterator[None]:
 def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env.setdefault("CARGO_TERM_COLOR", "never")
+    env.setdefault("CARGO_NET_RETRY", "5")
     result = subprocess.run(
         cmd,
         cwd=cwd,

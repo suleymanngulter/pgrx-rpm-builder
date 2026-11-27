@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import re
+import textwrap
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
@@ -13,6 +13,9 @@ from pgrx_builder.cargo_ops import (
     _spec_license_comment as format_spec_license_comment,
     combine_spdx_licenses,
 )
+
+DEFAULT_VENDOR_BASE_URL = "https://download.postgresql.org/pub/repos/yum/rust-sources"
+DEFAULT_PACKAGER = "Süleyman Gülter <suleymangulter2@gmail.com>"
 
 
 def templates_dir() -> Path:
@@ -43,20 +46,48 @@ def _default_msrv(meta: dict[str, Any]) -> str:
     return "1.85"
 
 
-def render_cargo_pgrx_spec(meta: dict[str, Any], output_path: str | Path) -> Path:
+def render_cargo_pgrx_spec(
+    meta: dict[str, Any],
+    output_path: str | Path,
+    config: dict[str, Any] | None = None,
+) -> Path:
     """Write the cargo-pgrxNNN spec for the pgrx series in ``meta``."""
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg = config or {}
+    pgrx_version = str(meta["pgrx_version"])
+    vendor_base = str(
+        cfg.get("vendor_base_url")
+        or meta.get("vendor_base_url")
+        or DEFAULT_VENDOR_BASE_URL
+    ).rstrip("/")
+    vendor_url = str(
+        cfg.get("cargo_pgrx_vendor_url")
+        or meta.get("cargo_pgrx_vendor_url")
+        or f"{vendor_base}/cargo-pgrx/cargo-pgrx-{pgrx_version}-vendor.tar.xz"
+    ).strip()
+    license_url = str(
+        cfg.get("cargo_pgrx_license_url")
+        or meta.get("cargo_pgrx_license_url")
+        or (
+            "https://raw.githubusercontent.com/pgcentralfoundation/pgrx/"
+            f"v{pgrx_version}/LICENSE#/cargo-pgrx-{pgrx_version}-LICENSE"
+        )
+    ).strip()
+
     license_comment = str(meta.get("cargo_pgrx_spec_license_comment") or "").rstrip()
     if license_comment:
         license_comment += "\n"
     rendered = _env().get_template("cargo-pgrx.spec.j2").render(
         cargo_pgrx_pkg=meta["cargo_pgrx_pkg"],
-        pgrx_version=meta["pgrx_version"],
+        pgrx_version=pgrx_version,
         pgrx_series=meta["pgrx_series"],
         msrv=meta.get("msrv") or _default_msrv(meta),
         spdx_license=meta.get("cargo_pgrx_spdx_license") or "Apache-2.0 OR MIT",
         spec_license_comment=license_comment,
+        vendor_url=vendor_url,
+        license_url=license_url,
+        packager=str(cfg.get("packager") or meta.get("packager") or DEFAULT_PACKAGER).strip(),
     )
     output_path.write_text(rendered, encoding="utf-8")
     return output_path
@@ -75,7 +106,15 @@ def render_extension_spec(
     version = str(config.get("version") or meta.get("version"))
     source_url = str(config.get("source_url") or "").strip()
     source0 = source_url if source_url else f"{name}-{version}.tar.gz"
-    source1 = str(config.get("vendor_url") or meta["vendor_tarball"]).strip()
+    vendor_filename = str(meta["vendor_tarball"]).strip()
+    if config.get("vendor_url"):
+        source1 = str(config["vendor_url"]).strip()
+    elif config.get("vendor_base_url") or meta.get("vendor_base_url"):
+        vendor_base = str(config.get("vendor_base_url") or meta.get("vendor_base_url")).rstrip("/")
+        source1 = f"{vendor_base}/{name}/{vendor_filename}"
+    else:
+        source1 = f"{DEFAULT_VENDOR_BASE_URL}/{name}/{vendor_filename}"
+
     raw_spdx = str(meta.get("spdx_license") or "NOASSERTION")
     spdx_license = raw_spdx if raw_spdx == "NOASSERTION" else combine_spdx_licenses([raw_spdx])
     license_comment = str(meta.get("spec_license_comment") or "").rstrip() + "\n"
@@ -96,14 +135,24 @@ def render_extension_spec(
         if isinstance(entry, dict) and entry.get("dest") and entry.get("sources")
     ]
 
+    raw_summary = str(config.get("summary") or f"PostgreSQL extension {name}").strip().rstrip(".")
+    if raw_summary:
+        raw_summary = raw_summary[0].upper() + raw_summary[1:]
+
+    raw_upgrade_note = str(config.get("upgrade_note") or "").strip()
+    wrapped_upgrade_note = (
+        textwrap.fill(re.sub(r"\s+", " ", raw_upgrade_note), width=72)
+        if raw_upgrade_note
+        else ""
+    )
+
     rendered = _env().get_template("extension.spec.j2").render(
         srcname=name,
         crate_name=str(meta.get("crate_name") or name),
-        short_name=_short_name(name),
         name=name,
         version=version,
         pg_version=int(pg_version),
-        summary=config.get("summary") or f"{name} PostgreSQL extension",
+        summary=raw_summary,
         url=_project_url(config),
         source0=source0,
         vendor_tarball=source1,
@@ -116,7 +165,9 @@ def render_extension_spec(
         lockfile_patched=bool(meta.get("lockfile_patched")),
         license_files=[str(item) for item in (meta.get("license_files") or [])],
         extra_data_files=extra_data_files,
+        upgrade_note=wrapped_upgrade_note,
         shared_preload_libraries=list(config.get("shared_preload_libraries") or []),
+        packager=str(config.get("packager") or meta.get("packager") or DEFAULT_PACKAGER).strip(),
     )
     output_path.write_text(rendered, encoding="utf-8")
     return output_path
@@ -133,10 +184,3 @@ def _project_url(config: dict[str, Any]) -> str:
     if trimmed != source_url:
         return trimmed
     return source_url
-
-
-def _short_name(crate_name: str) -> str:
-    name = crate_name
-    if name.startswith("postgresql_"):
-        name = name[len("postgresql_") :]
-    return name.replace("_", "-")

@@ -33,17 +33,9 @@ def build_chroot_test_script(
 
     return f"""\
 set -euo pipefail
-PG_BIN=""
-if [ -x "/usr/pgsql-{pg_version}/bin/initdb" ]; then
-  PG_BIN="/usr/pgsql-{pg_version}/bin"
-elif command -v pg_config >/dev/null 2>&1 && [ -x "$(pg_config --bindir)/initdb" ]; then
-  PG_BIN="$(pg_config --bindir)"
-elif [ -x "/usr/bin/initdb" ]; then
-  PG_BIN="/usr/bin"
-elif command -v initdb >/dev/null 2>&1; then
-  PG_BIN="$(dirname "$(command -v initdb)")"
-else
-  echo "PostgreSQL {pg_version} server binaries (initdb) not found in chroot" >&2
+PG_BIN="/usr/pgsql-{pg_version}/bin"
+if [ ! -x "$PG_BIN/initdb" ]; then
+  echo "PostgreSQL {pg_version} server binaries ($PG_BIN/initdb) not found in chroot" >&2
   exit 1
 fi
 PGDATA=$(mktemp -d /tmp/pgrx-smoke-XXXXXX)
@@ -52,14 +44,14 @@ chown postgres:postgres "$PGDATA"
 chown postgres:postgres /tmp/pg-smoke.log
 
 cleanup() {{
-  su - postgres -c "$PG_BIN/pg_ctl -D $PGDATA -m fast stop >/dev/null 2>&1 || true"
+  su -s /bin/bash - postgres -c "$PG_BIN/pg_ctl -D $PGDATA -m fast stop >/dev/null 2>&1 || true"
   rm -rf "$PGDATA"
 }}
 trap cleanup EXIT
 
-su - postgres -c "$PG_BIN/initdb -D $PGDATA"
-{preload_lines}su - postgres -c "$PG_BIN/pg_ctl -D $PGDATA -l /tmp/pg-smoke.log -o '-k /tmp' start"
-su - postgres -c "$PG_BIN/psql -h /tmp -U postgres -v ON_ERROR_STOP=1" <<'PGRX_SMOKE_SQL'
+su -s /bin/bash - postgres -c "$PG_BIN/initdb --locale=C --encoding=UTF8 -D $PGDATA"
+{preload_lines}su -s /bin/bash - postgres -c "$PG_BIN/pg_ctl -D $PGDATA -l /tmp/pg-smoke.log -o '-k /tmp' start"
+su -s /bin/bash - postgres -c "$PG_BIN/psql -h /tmp -U postgres -a -v ON_ERROR_STOP=1" <<'PGRX_SMOKE_SQL'
 {sql}
 PGRX_SMOKE_SQL
 """
@@ -103,6 +95,7 @@ def run_smoke_test(
     shared_preload_libraries: list[str] | None,
     smoke_test_sql: str,
     dry_run: bool = False,
+    output_log_path: str | Path | None = None,
 ) -> str:
     """Install RPMs in the mock root and run the generated SQL smoke script."""
     script = build_chroot_test_script(pg_version, shared_preload_libraries, smoke_test_sql)
@@ -123,7 +116,7 @@ def run_smoke_test(
         script,
     ]
     try:
-        _run(chroot_cmd)
+        result = _run(chroot_cmd)
     except subprocess.CalledProcessError as exc:
         log_text = _read_pg_smoke_log(mock_cfg)
         parts: list[str] = []
@@ -136,7 +129,16 @@ def run_smoke_test(
         if log_text:
             message = f"{message}\n--- /tmp/pg-smoke.log ---\n{log_text}"
         raise SmokeTestError(message, log_text=log_text) from exc
-    return script
+
+    stdout_text = (result.stdout or "").strip()
+    if output_log_path is not None:
+        out_file = Path(output_log_path)
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_text(
+            stdout_text + ("\n" if stdout_text else ""),
+            encoding="utf-8",
+        )
+    return stdout_text
 
 
 def _read_pg_smoke_log(mock_cfg: str | Path) -> str:
