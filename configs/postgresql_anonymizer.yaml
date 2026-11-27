@@ -2,6 +2,7 @@
 name: postgresql_anonymizer
 version: "3.2.2"
 packager: "Süleyman Gülter <suleymangulter2@gmail.com>"
+changelog_date: "Fri Nov 27 2026"
 summary: Anonymization and data masking extension for PostgreSQL
 homepage: https://gitlab.com/dalibo/postgresql_anonymizer
 source_url: https://gitlab.com/dalibo/postgresql_anonymizer/-/archive/3.2.2/postgresql_anonymizer-3.2.2.tar.gz

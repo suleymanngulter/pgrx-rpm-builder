@@ -93,5 +93,5 @@ echo "%dir %{pginstdir}/share/{{ item.dest }}" >> pgrx-installed.files
 {% if license_files %}%license {{ license_files | join(' ') }}
 {% endif %}
 %changelog
-* Fri Nov 27 2026 {{ packager }} - {{ version }}-1PGDG
+* {{ changelog_date }} {{ packager }} - {{ version }}-1PGDG
 - Automated pgrx extension package via pgrx-builder.

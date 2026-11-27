@@ -16,6 +16,7 @@ from pgrx_builder.cargo_ops import (
 
 DEFAULT_VENDOR_BASE_URL = "https://download.postgresql.org/pub/repos/yum/rust-sources"
 DEFAULT_PACKAGER = "Süleyman Gülter <suleymangulter2@gmail.com>"
+DEFAULT_CHANGELOG_DATE = "Fri Nov 27 2026"
 
 
 def templates_dir() -> Path:
@@ -88,6 +89,9 @@ def render_cargo_pgrx_spec(
         vendor_url=vendor_url,
         license_url=license_url,
         packager=str(cfg.get("packager") or meta.get("packager") or DEFAULT_PACKAGER).strip(),
+        changelog_date=str(
+            cfg.get("changelog_date") or meta.get("changelog_date") or DEFAULT_CHANGELOG_DATE
+        ).strip(),
     )
     output_path.write_text(rendered, encoding="utf-8")
     return output_path
@@ -168,6 +172,9 @@ def render_extension_spec(
         upgrade_note=wrapped_upgrade_note,
         shared_preload_libraries=list(config.get("shared_preload_libraries") or []),
         packager=str(config.get("packager") or meta.get("packager") or DEFAULT_PACKAGER).strip(),
+        changelog_date=str(
+            config.get("changelog_date") or meta.get("changelog_date") or DEFAULT_CHANGELOG_DATE
+        ).strip(),
     )
     output_path.write_text(rendered, encoding="utf-8")
     return output_path

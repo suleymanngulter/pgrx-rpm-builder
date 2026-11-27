@@ -4,7 +4,7 @@ PGDG uyumlu, çevrimdışı `mock` tabanlı Rust/`pgrx` PostgreSQL eklentisi RPM
 
 Referans hedef eklenti: **postgresql_anonymizer 3.2.2** (`anon`, `pgrx 0.19.1` — yalnızca otomasyon/pipeline doğrulaması için PGDG Wiki'nin ilk referans sürümüne sabitlenmiştir).
 
-> **Güvenlik Notu:** Sabitlenen `3.2.2` / `pgrx 0.19.1` doğrulama hedefi, `postgresql_anonymizer 3.3.0` (12 CVE) ve `pgrx 0.19.4` (`CVE-2026-6460`) güvenlik düzeltmelerini içermez; gerçek bir depoya yayınlanacak paketlerde `postgresql_anonymizer >= 3.3.0` ve `pgrx >= 0.19.4` hedeflenmelidir.
+> **Güvenlik Notu:** Sabitlenen `3.2.2` / `pgrx 0.19.1` doğrulama hedefi, [`postgresql_anonymizer 3.3.0` CHANGELOG.md](https://gitlab.com/dalibo/postgresql_anonymizer/-/blob/3.3.0/CHANGELOG.md) içindeki 12 CVE düzeltmesini ve `pgrx 0.19.4` (`CVE-2026-6460`) yamasını içermez; gerçek bir depoya yayınlanacak paketlerde `postgresql_anonymizer >= 3.3.0` ve `pgrx >= 0.19.4` hedeflenmelidir.
 
 ## Mimari Akış
 
@@ -79,9 +79,9 @@ make pipeline
 
 - **PGDG hedef ortamı:** Tüm mock profilleri resmi PGDG depolarını (`pgdg-common`, `pgdg17`, `pgdg18`, `/usr/pgsql-NN`) kullanır ve dağıtımın vanilya `postgresql*` paketlerini `excludepkgs=postgresql*` ile dışlar.
 - **Seri bazlı derleme aracı:** `cargo-pgrx019` (`/usr/bin/cargo-pgrx-0.19`) ayrı paketlenir ve `BuildRequires: cargo-pgrx019 = 0.19.1` ile sabitlenir.
-- **Deterministik `vendor/` ve PGDG `rust-sources` URL kalıbı:** `tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner | xz -T0 -6`; sürüm uyumsuzluğu olan `Cargo.lock` (`anon` `3.2.0-dev` → `3.2.2`) `%prep` içinde `sed` ile yamalanır. Canlı PGDG SRPM'lerinde doğrulanan kalıp: `https://download.postgresql.org/pub/repos/yum/rust-sources/<ad>/<ad>-<sürüm>[-pgrx<pgrx_sürüm>]-vendor.tar.xz` (PGDG `Cargo.lock` içindeki `pgrx` sürümünü `anon-vendor.sh` ile güncellediğinde dosya adına `-pgrx%{pgrx_version}` ekler).
+- **Deterministik `vendor/` ve PGDG `rust-sources` URL kalıbı:** `tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner | xz -T0 -6`; sürüm uyumsuzluğu olan `Cargo.lock` (`anon` `3.2.0-dev` → `3.2.2`) `%prep` içinde `sed` ile yamalanır. Üretilen `postgresql_anonymizer-3.2.2-vendor.tar.xz` (`ea17f934...`, 30 MB) ve `cargo-pgrx-0.19.1-vendor.tar.xz` (`8bc326da...`, 36 MB) arşivleri canlı PGDG `rust-sources` sunucusundaki dosyalarla **bit-for-bit aynı `sha256sum`** özetine sahiptir. (PGDG `3.3.0`'dan itibaren `anon-vendor.sh` içinde `cargo-vendor-filterer` ile yalnızca Linux crate'lerini tutarak boyutu ~12,6 MB'a indirir ve `Cargo.lock`'taki `pgrx` güncellendiğinde dosya adına `-pgrx%{pgrx_version}` ekler; `cargo-pgrx019.spec` içinde de PGDG `Source1=LICENSE` / `Source2=vendor` sırasını kullanırken bu araç `Source1=vendor` / `Source2=LICENSE` üretir.)
 - **Dinamik MSRV kapısı:** Efektif MSRV (`1.96`) hesaplanır ve mock profili üzerinden `dnf repoquery` ile canlı Rust sürümü sorgulanır (`sles-15` gibi eski hedefler otomatik `skipped (MSRV)` olarak atlanır).
-- **PGDG spec & debuginfo:** `postgresql_anonymizer_%{pgmajorversion}` adlandırması, `Release: 1PGDG%{?dist}` + sabit tarihli `%changelog`, `%description` içinde 1.x'ten yerinde yükseltme olmadığı notu, `CARGO_PROFILE_RELEASE_DEBUG=2` + `STRIP=none` ile `-debuginfo`/`-debugsource` üretimi.
+- **PGDG spec & debuginfo:** `postgresql_anonymizer_%{pgmajorversion}` adlandırması, `Release: 1PGDG%{?dist}` + yapılandırılabilir `changelog_date` / `packager` ile deterministik `%changelog`, `%description` içinde 1.x'ten yerinde yükseltme olmadığı notu, `CARGO_PROFILE_RELEASE_DEBUG=2` + `STRIP=none` ile `-debuginfo`/`-debugsource` üretimi.
 - **Upstream veri ve lisanslar:** `extra_data_files` (`data/*.csv`, `data/en_US/fake/*.csv`) `%{pginstdir}/share/extension/anon` altına kurulur; çevrimdışı `cargo tree` + kök `LICENSE.md` (`PostgreSQL`) çıkarımıyla tam SPDX `License:` ifadesi üretilir.
 
 ## `rpmlint` Kapsamı ve Bilinen Zararsız Bulgular
@@ -97,5 +97,5 @@ make pipeline
 
 ## Dış Bağımlılıklar
 
-- **Vendor arşivinin PGDG sunucusuna yüklenmesi:** `Source1` URL kalıbı (`.../pub/repos/yum/rust-sources/...`) doğrulanmış olup yeni sürümler için üretilen `*-vendor.tar.xz` arşivlerinin PGDG sunucusuna yüklenmesi PGDG altyapı yetkisi gerektirir.
+- **Yeni sürümler için vendor arşivi yüklemesi:** Referans `3.2.2` ve `0.19.1` vendor arşivleri `download.postgresql.org/pub/repos/yum/rust-sources/` üzerinde zaten yayında (HTTP 200, birebir aynı SHA256) olduğundan ek yükleme gerekmez; henüz PGDG'de bulunmayan yeni eklenti/sürümler için üretilen `*-vendor.tar.xz` dosyalarının yüklenmesi PGDG altyapı yetkisi gerektirir.
 - **Ticari SLES 16 depoları:** SUSE abonelik kısıtı nedeniyle `mock-configs/sles-16.cfg` açık erişimli `opensuse-leap-16.0` + PGDG `leap-16.0` havuzlarını vekil olarak kullanır; gerçek SLES 16 build sunucusunda doğrulama dış bağımlılıktır.
