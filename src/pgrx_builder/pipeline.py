@@ -234,6 +234,7 @@ def execute_prepare(config_path: str | Path, outdir: str | Path) -> dict[str, An
 
     with tempfile.TemporaryDirectory(prefix="pgrx-builder-") as tmp:
         source_dir = materialize_source(config, Path(tmp))
+        archive_dir = source_dir.name
         print(f"Analyzing crate in {source_dir}")
         analysis = analyze_crate(source_dir)
         if analysis.lockfile_patched:
@@ -262,6 +263,7 @@ def execute_prepare(config_path: str | Path, outdir: str | Path) -> dict[str, An
         "name": name,
         "crate_name": analysis.name,
         "version": version,
+        "archive_dir": archive_dir,
         "pgrx_version": analysis.pgrx_version,
         "pgrx_series": analysis.pgrx_series,
         "cargo_pgrx_pkg": analysis.cargo_pgrx_pkg,

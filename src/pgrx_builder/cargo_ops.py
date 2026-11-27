@@ -481,7 +481,12 @@ def _vendored_cargo_config(source_dir: Path) -> Iterator[None]:
     config_path = cargo_dir / "config.toml"
     cargo_dir.mkdir(parents=True, exist_ok=True)
     previous = config_path.read_text(encoding="utf-8") if config_path.exists() else None
-    config_path.write_text(VENDORED_SOURCES_CONFIG, encoding="utf-8")
+    merged = (
+        previous.rstrip() + "\n\n" + VENDORED_SOURCES_CONFIG
+        if previous and previous.strip()
+        else VENDORED_SOURCES_CONFIG
+    )
+    config_path.write_text(merged, encoding="utf-8")
     try:
         yield
     finally:

@@ -73,6 +73,12 @@ make pipeline
 | `al2023` | `pg17`, `pg18` | Geçti | `postgresql_anonymizer_{17,18}-3.2.2-1PGDG.amzn2023.x86_64.rpm` + `-debuginfo`/`-debugsource`, `rpmlint` ve 4 fonksiyonlu smoke test geçti |
 | `sles-16` (`leap-16` vekil) | `pg17`, `pg18` | Geçti | `postgresql_anonymizer_{17,18}-3.2.2-1PGDG.suse.lp160.x86_64.rpm` + `-debuginfo`/`-debugsource`, `rpmlint` ve 4 fonksiyonlu smoke test geçti |
 
+Ek doğrulanan üçüncü parti hedef (`configs/pg_deltax.yaml` — resmi PGDG paketi değildir; `/usr/pgsql-NN` PGDG dizin düzeniyle üretilmiş olup olası resmi paketlerle NEVRA çakışmaması için `0.1.<tarih>git<sha>` sürüm etiketi kullanır):
+
+| Dağıtım | PostgreSQL | Durum | Üretilen Paketler ve Doğrulama |
+| --- | --- | --- | --- |
+| `el9` | `pg18` | Geçti | `cargo-pgrx017-0.17.0-0.1.el9.x86_64.rpm` + `pg_deltax_18-0.2.1-0.1.20260813git33151a6.el9.x86_64.rpm` (`-debuginfo`/`-debugsource` dahil), `rpmlint` ve 7 bölümlü kolonar sıkıştırma smoke testi geçti |
+
 > **EL9 / EL10 Notu:** RHEL / AlmaLinux 9.9 ve 10.3 `AppStream` depoları `rust 1.97.1` (`>= 1.96` MSRV) sunduğundan `mock-configs/el9.cfg` ve `mock-configs/el10.cfg` PGDG depolarıyla hazır yapılandırılmıştır (canlı PGDG deposunda da `rhel9.9` ve `rhel10.3` paketleri mevcuttur). Varsayılan 3 dağıtımlı matris dışında bilinçli olarak tutulmuş olup `--distros el9,el10` ile çalıştırılabilir.
 
 ## PGDG `pgdg-rpms` Wiki Uyum Özeti

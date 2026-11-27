@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "pgrx-builder"
 version = "0.1.0"
 description = "Portable RPM builder for Rust/pgrx PostgreSQL extensions"
+license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = [
     "click",

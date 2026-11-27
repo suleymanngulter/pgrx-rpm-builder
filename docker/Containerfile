@@ -32,6 +32,7 @@ RUN useradd --create-home --shell /bin/bash --groups mock builder \
 
 WORKDIR /workspace
 COPY pyproject.toml /workspace/pyproject.toml
+COPY LICENSE /workspace/LICENSE
 COPY src /workspace/src
 COPY templates /workspace/templates
 COPY configs /workspace/configs

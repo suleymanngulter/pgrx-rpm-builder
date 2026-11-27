@@ -316,3 +316,48 @@ def test_run_mock_rebuild_removes_stale_rpms(tmp_path: Path, monkeypatch) -> Non
     monkeypatch.setattr("pgrx_builder.mock_ops.subprocess.run", fake_run)
     rpms = run_mock_rebuild(cfg, srpm, result_dir)
     assert rpms == [fresh]
+
+
+def test_render_extension_spec_archive_dir_release_tag_and_extra_flags(tmp_path: Path) -> None:
+    cfg = {
+        "name": "pg_deltax",
+        "version": "0.2.1",
+        "release_tag": "0.1.20260813git33151a6",
+        "cargo_pgrx_release_tag": "0.1",
+        "source_url": "https://github.com/xataio/deltax/archive/33151a6/deltax-33151a6.tar.gz",
+        "archive_dir": "deltax-33151a6",
+        "build_requires": ["pkgconfig(libzstd)"],
+        "extra_rustflags": "-C link-args=-Wl,--unresolved-symbols=ignore-in-object-files",
+        "shared_preload_libraries": ["pg_deltax"],
+    }
+    meta = {
+        **META,
+        "name": "pg_deltax",
+        "crate_name": "pg_deltax",
+        "version": "0.2.1",
+        "pgrx_version": "0.17.0",
+        "pgrx_series": "0.17",
+        "cargo_pgrx_pkg": "cargo-pgrx017",
+        "vendor_tarball": "pg_deltax-0.2.1-vendor.tar.xz",
+    }
+    cargo_spec = render_cargo_pgrx_spec(meta, tmp_path / "cargo-pgrx017.spec", config=cfg)
+    cargo_text = cargo_spec.read_text(encoding="utf-8")
+    assert "Release:        0.1%{?dist}" in cargo_text
+    assert "Süleyman Gülter <suleymangulter2@gmail.com> - 0.17.0-0.1" in cargo_text
+    assert "PGDG" not in cargo_text.split("Release:")[1].splitlines()[0]
+
+    spec = render_extension_spec(cfg, meta, 18, tmp_path / "pg_deltax_18.spec")
+    text = spec.read_text(encoding="utf-8")
+
+    assert "Name:           pg_deltax_%{pgmajorversion}" in text
+    assert "Release:        0.1.20260813git33151a6%{?dist}" in text
+    assert "Süleyman Gülter <suleymangulter2@gmail.com> - 0.2.1-0.1.20260813git33151a6" in text
+    assert "%setup -q -n deltax-33151a6" in text
+    assert "%setup -q -T -D -n deltax-33151a6 -a 1" in text
+    assert "BuildRequires:  pkgconfig(libzstd)" in text
+    assert (
+        'export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-args=-Wl,--unresolved-symbols=ignore-in-object-files"'
+        in text
+    )
+    assert "cat >> .cargo/config.toml << 'EOF'" in text
+

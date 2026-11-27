@@ -2,7 +2,7 @@
 
 Name:           {{ cargo_pgrx_pkg }}
 Version:        {{ pgrx_version }}
-Release:        1PGDG%{?dist}
+Release:        {{ release_tag }}%{?dist}
 Summary:        Cargo subcommand cargo-pgrx {{ pgrx_series }} for PostgreSQL extensions
 {{ spec_license_comment }}License:        {{ spdx_license }}
 URL:            https://github.com/pgcentralfoundation/pgrx
@@ -56,5 +56,5 @@ install -D -m 0755 target/release/cargo-pgrx \
 %{_bindir}/cargo-pgrx-{{ pgrx_series }}
 
 %changelog
-* {{ changelog_date }} {{ packager }} - {{ pgrx_version }}-1PGDG
+* {{ changelog_date }} {{ packager }} - {{ pgrx_version }}-{{ release_tag }}
 - Automated cargo-pgrx {{ pgrx_series }} package via pgrx-builder.

@@ -1,0 +1,34 @@
+# Third-party PGDG-layout (/usr/pgsql-NN) RPM config for pg_deltax (not an
+# official PGDG repository package). Uses a 0.1.<date>git<sha> pre-release tag
+# so any future official 1PGDG package upgrades cleanly without NEVRA conflict.
+name: pg_deltax
+version: "0.2.1"
+release_tag: "0.1.20260813git33151a6"
+cargo_pgrx_release_tag: "0.1"
+packager: "Süleyman Gülter <suleymangulter2@gmail.com>"
+changelog_date: "Fri Nov 27 2026"
+summary: Columnar compression and fast time-series analytics extension for PostgreSQL
+homepage: https://github.com/xataio/deltax
+source_url: https://github.com/xataio/deltax/archive/33151a6be70e59de7df11c112dbc49524a97fe53/deltax-33151a6be70e59de7df11c112dbc49524a97fe53.tar.gz
+archive_dir: deltax-33151a6be70e59de7df11c112dbc49524a97fe53
+vendor_base_url: https://github.com/suleymanngulter/pgrx-rpm-builder/releases/download/pg_deltax-0.2.1-git33151a6
+cargo_pgrx_vendor_url: https://github.com/suleymanngulter/pgrx-rpm-builder/releases/download/pg_deltax-0.2.1-git33151a6/cargo-pgrx-0.17.0-vendor.tar.xz
+extra_rustflags: "-C link-args=-Wl,--unresolved-symbols=ignore-in-object-files"
+pg_versions: [17, 18]
+distros:
+  - el9
+  - al2023
+  - fedora-45
+shared_preload_libraries:
+  - pg_deltax
+smoke_test_sql: |
+  CREATE EXTENSION IF NOT EXISTS pg_deltax;
+  CREATE TABLE metrics (ts TIMESTAMPTZ NOT NULL, device TEXT NOT NULL, value FLOAT8 NOT NULL);
+  SELECT deltax.deltax_create_table('metrics', 'ts', '1 day');
+  INSERT INTO metrics (ts, device, value)
+  SELECT now() - (i * interval '5 minutes'), 'sensor-' || (i % 5), 20.0 + (i % 10)
+  FROM generate_series(0, 2000) AS i;
+  SELECT deltax.deltax_drain_default_partition('metrics');
+  SELECT deltax.deltax_enable_compression('metrics', order_by => ARRAY['device', 'ts']);
+  SELECT * FROM deltax.deltax_compress_all_partitions('metrics');
+  SELECT count(*), round(avg(value)::numeric, 2) FROM metrics;

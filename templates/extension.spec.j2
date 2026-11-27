@@ -4,7 +4,7 @@
 
 Name:           {{ srcname }}_%{pgmajorversion}
 Version:        {{ version }}
-Release:        1PGDG%{?dist}
+Release:        {{ release_tag }}%{?dist}
 Summary:        {{ summary }}
 {{ spec_license_comment }}License:        {{ spdx_license }}
 URL:            {{ url }}
@@ -26,7 +26,9 @@ BuildRequires:  clang
 BuildRequires:  clang-devel
 BuildRequires:  rustfmt
 %endif
-
+{% for req in build_requires -%}
+BuildRequires:  {{ req }}
+{% endfor %}
 Requires:       postgresql%{pgmajorversion}-server
 
 %description
@@ -47,13 +49,14 @@ This extension should be listed in shared_preload_libraries:
 {% endif %}
 
 %prep
-%setup -q -n %{srcname}-%{version}
-%setup -q -T -D -n %{srcname}-%{version} -a 1
+%setup -q -n {{ setup_dir }}
+%setup -q -T -D -n {{ setup_dir }} -a 1
 {% if lockfile_patched -%}
 sed -i '/^name = "{{ crate_name }}"$/{n;s/^version = ".*"/version = "%{version}"/;}' Cargo.lock
 {% endif -%}
 mkdir -p .cargo
-cat > .cargo/config.toml << 'EOF'
+if [ -f .cargo/config.toml ]; then printf '\n' >> .cargo/config.toml; fi
+cat >> .cargo/config.toml << 'EOF'
 [source.crates-io]
 replace-with = "vendored-sources"
 
@@ -68,6 +71,9 @@ export PGRX_HOME="$PWD/.pgrx-home"
 export CARGO_PROFILE_RELEASE_DEBUG=2
 export CARGO_PROFILE_RELEASE_STRIP=none
 %{?build_rustflags:export RUSTFLAGS="%{build_rustflags}"}
+{% if extra_rustflags -%}
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }{{ extra_rustflags }}"
+{% endif -%}
 export PATH=%{pginstdir}/bin:$PATH
 cargo-pgrx-{{ pgrx_series }} pgrx init --no-run --pg%{pgmajorversion}=%{pginstdir}/bin/pg_config
 cargo-pgrx-{{ pgrx_series }} pgrx package --pg-config %{pginstdir}/bin/pg_config
@@ -93,5 +99,5 @@ echo "%dir %{pginstdir}/share/{{ item.dest }}" >> pgrx-installed.files
 {% if license_files %}%license {{ license_files | join(' ') }}
 {% endif %}
 %changelog
-* {{ changelog_date }} {{ packager }} - {{ version }}-1PGDG
+* {{ changelog_date }} {{ packager }} - {{ version }}-{{ release_tag }}
 - Automated pgrx extension package via pgrx-builder.

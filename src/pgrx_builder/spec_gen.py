@@ -79,9 +79,15 @@ def render_cargo_pgrx_spec(
     license_comment = str(meta.get("cargo_pgrx_spec_license_comment") or "").rstrip()
     if license_comment:
         license_comment += "\n"
+    cargo_release_tag = str(
+        cfg.get("cargo_pgrx_release_tag")
+        or meta.get("cargo_pgrx_release_tag")
+        or "1PGDG"
+    ).strip()
     rendered = _env().get_template("cargo-pgrx.spec.j2").render(
         cargo_pgrx_pkg=meta["cargo_pgrx_pkg"],
         pgrx_version=pgrx_version,
+        release_tag=cargo_release_tag,
         pgrx_series=meta["pgrx_series"],
         msrv=meta.get("msrv") or _default_msrv(meta),
         spdx_license=meta.get("cargo_pgrx_spdx_license") or "Apache-2.0 OR MIT",
@@ -150,11 +156,27 @@ def render_extension_spec(
         else ""
     )
 
+    raw_archive_dir = str(config.get("archive_dir") or meta.get("archive_dir") or "").strip()
+    setup_dir = (
+        raw_archive_dir
+        if raw_archive_dir and raw_archive_dir != f"{name}-{version}"
+        else "%{srcname}-%{version}"
+    )
+    release_tag = str(config.get("release_tag") or meta.get("release_tag") or "1PGDG").strip()
+    build_requires = [
+        str(req).strip()
+        for req in (config.get("build_requires") or [])
+        if str(req).strip()
+    ]
+    extra_rustflags = str(config.get("extra_rustflags") or "").strip()
+
     rendered = _env().get_template("extension.spec.j2").render(
         srcname=name,
         crate_name=str(meta.get("crate_name") or name),
         name=name,
         version=version,
+        release_tag=release_tag,
+        setup_dir=setup_dir,
         pg_version=int(pg_version),
         summary=raw_summary,
         url=_project_url(config),
@@ -169,6 +191,8 @@ def render_extension_spec(
         lockfile_patched=bool(meta.get("lockfile_patched")),
         license_files=[str(item) for item in (meta.get("license_files") or [])],
         extra_data_files=extra_data_files,
+        build_requires=build_requires,
+        extra_rustflags=extra_rustflags,
         upgrade_note=wrapped_upgrade_note,
         shared_preload_libraries=list(config.get("shared_preload_libraries") or []),
         packager=str(config.get("packager") or meta.get("packager") or DEFAULT_PACKAGER).strip(),
