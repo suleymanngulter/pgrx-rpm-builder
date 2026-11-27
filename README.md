@@ -2,7 +2,9 @@
 
 PGDG uyumlu, çevrimdışı `mock` tabanlı Rust/`pgrx` PostgreSQL eklentisi RPM otomasyonu. Kaynak arşivinden deterministik `vendor/` arşivi üretir, seri bazlı `cargo-pgrxNNN` derleme aracını paketler, eklenti RPM'lerini (`-debuginfo` / `-debugsource` dahil) `/usr/pgsql-NN` PGDG düzeninde oluşturur, `rpmlint` (`.spec` + `.src.rpm` + ikili RPM'ler) ve chroot PostgreSQL smoke testinden geçirir.
 
-Referans hedef eklenti: **postgresql_anonymizer 3.2.2** (`anon`, `pgrx 0.19.1` — PGDG Wiki'nin ilk referans sürümü olarak bilerek sabitlenmiştir).
+Referans hedef eklenti: **postgresql_anonymizer 3.2.2** (`anon`, `pgrx 0.19.1` — yalnızca otomasyon/pipeline doğrulaması için PGDG Wiki'nin ilk referans sürümüne sabitlenmiştir).
+
+> **Güvenlik Notu:** Sabitlenen `3.2.2` / `pgrx 0.19.1` doğrulama hedefi, `postgresql_anonymizer 3.3.0` (12 CVE) ve `pgrx 0.19.4` (`CVE-2026-6460`) güvenlik düzeltmelerini içermez; gerçek bir depoya yayınlanacak paketlerde `postgresql_anonymizer >= 3.3.0` ve `pgrx >= 0.19.4` hedeflenmelidir.
 
 ## Mimari Akış
 
@@ -71,20 +73,29 @@ make pipeline
 | `al2023` | `pg17`, `pg18` | Geçti | `postgresql_anonymizer_{17,18}-3.2.2-1PGDG.amzn2023.x86_64.rpm` + `-debuginfo`/`-debugsource`, `rpmlint` ve 4 fonksiyonlu smoke test geçti |
 | `sles-16` (`leap-16` vekil) | `pg17`, `pg18` | Geçti | `postgresql_anonymizer_{17,18}-3.2.2-1PGDG.suse.lp160.x86_64.rpm` + `-debuginfo`/`-debugsource`, `rpmlint` ve 4 fonksiyonlu smoke test geçti |
 
-> **EL9 / EL10 Notu:** RHEL / AlmaLinux 9.9 ve 10.3 `AppStream` depoları `rust 1.97.1` (`>= 1.96` MSRV) sunduğundan `mock-configs/el9.cfg` ve `mock-configs/el10.cfg` PGDG depolarıyla hazır yapılandırılmıştır (canlı PGDG deposunda da `rhel9.9` ve `rhel10.3` paketleri mevcuttur). Varsayılan 3 dağıtımlı matris dışında tutulmuş olup `--distros el9,el10` ile doğrudan çalıştırılabilir.
+> **EL9 / EL10 Notu:** RHEL / AlmaLinux 9.9 ve 10.3 `AppStream` depoları `rust 1.97.1` (`>= 1.96` MSRV) sunduğundan `mock-configs/el9.cfg` ve `mock-configs/el10.cfg` PGDG depolarıyla hazır yapılandırılmıştır (canlı PGDG deposunda da `rhel9.9` ve `rhel10.3` paketleri mevcuttur). Varsayılan 3 dağıtımlı matris dışında bilinçli olarak tutulmuş olup `--distros el9,el10` ile çalıştırılabilir.
 
 ## PGDG `pgdg-rpms` Wiki Uyum Özeti
 
 - **PGDG hedef ortamı:** Tüm mock profilleri resmi PGDG depolarını (`pgdg-common`, `pgdg17`, `pgdg18`, `/usr/pgsql-NN`) kullanır ve dağıtımın vanilya `postgresql*` paketlerini `excludepkgs=postgresql*` ile dışlar.
 - **Seri bazlı derleme aracı:** `cargo-pgrx019` (`/usr/bin/cargo-pgrx-0.19`) ayrı paketlenir ve `BuildRequires: cargo-pgrx019 = 0.19.1` ile sabitlenir.
-- **Deterministik `vendor/`:** `tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner | xz -T0 -6`; sürüm uyumsuzluğu olan `Cargo.lock` (`anon` `3.2.0-dev` → `3.2.2`) `%prep` içinde `sed` ile yamalanır.
+- **Deterministik `vendor/` ve PGDG `rust-sources` URL kalıbı:** `tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner | xz -T0 -6`; sürüm uyumsuzluğu olan `Cargo.lock` (`anon` `3.2.0-dev` → `3.2.2`) `%prep` içinde `sed` ile yamalanır. Canlı PGDG SRPM'lerinde doğrulanan kalıp: `https://download.postgresql.org/pub/repos/yum/rust-sources/<ad>/<ad>-<sürüm>[-pgrx<pgrx_sürüm>]-vendor.tar.xz` (PGDG `Cargo.lock` içindeki `pgrx` sürümünü `anon-vendor.sh` ile güncellediğinde dosya adına `-pgrx%{pgrx_version}` ekler).
 - **Dinamik MSRV kapısı:** Efektif MSRV (`1.96`) hesaplanır ve mock profili üzerinden `dnf repoquery` ile canlı Rust sürümü sorgulanır (`sles-15` gibi eski hedefler otomatik `skipped (MSRV)` olarak atlanır).
-- **PGDG spec & debuginfo:** `postgresql_anonymizer_%{pgmajorversion}` adlandırması, `Release: 1PGDG%{?dist}` + uyumlu `%changelog`, `%description` içinde 1.x'ten yerinde yükseltme olmadığı notu, `CARGO_PROFILE_RELEASE_DEBUG=2` + `STRIP=none` ile `-debuginfo`/`-debugsource` üretimi.
+- **PGDG spec & debuginfo:** `postgresql_anonymizer_%{pgmajorversion}` adlandırması, `Release: 1PGDG%{?dist}` + sabit tarihli `%changelog`, `%description` içinde 1.x'ten yerinde yükseltme olmadığı notu, `CARGO_PROFILE_RELEASE_DEBUG=2` + `STRIP=none` ile `-debuginfo`/`-debugsource` üretimi.
 - **Upstream veri ve lisanslar:** `extra_data_files` (`data/*.csv`, `data/en_US/fake/*.csv`) `%{pginstdir}/share/extension/anon` altına kurulur; çevrimdışı `cargo tree` + kök `LICENSE.md` (`PostgreSQL`) çıkarımıyla tam SPDX `License:` ifadesi üretilir.
-- **Kalite ve smoke test:** `rpmlint` `.spec`, `.src.rpm` ve ikili RPM'leri birlikte tarar (`no-soname`, `spelling-error`, `crypto-policy-non-compliance-openssl` ve yalnızca `-debugsource` için `files-duplicated-waste` istisnası); smoke test `postgres` kullanıcısı ile `anon.init()`, `anon.fake_first_name()`, `anon.partial()` ve `anon.hash()` çalıştırır.
 
-## Dış Bağımlılıklar ve Bilinen Sınırlar
+## `rpmlint` Kapsamı ve Bilinen Zararsız Bulgular
 
-- **`Source1` vendor arşivi yüklemesi / nihai URL:** Üretilen `*-vendor.tar.xz` arşivlerinin PGDG altyapısına yüklenmesi ve kesin `Source1` URL yolunun (`vendor_base_url`) PGDG maintainer'ı tarafından teyit edilmesi dış bağımlılıktır.
+- **Proje izin listesi (`mock_ops.py`):** Wiki'deki üç kalem (`no-soname`, `spelling-error`, `crypto-policy-non-compliance-openssl`) ve yalnızca `-debugsource` alt paketleriyle sınırlı `files-duplicated-waste` (Fedora 45 `cargo-pgrx019-debugsource` paketinde 14 eş dosya inode bazında hardlink'lenirken `al2023` ve `leap-16` ayrı inode bıraktığı için bu iki dağıtımda görülür).
+- **Sistem `fedora.toml` tarafından filtrelenen bilinen, zararsız Rust/PGDG bulguları:**
+  - `wrong-script-end-of-line-encoding` (`-debugsource` içindeki bazı vendored crate `.rs` kaynaklarında CRLF satır sonu),
+  - `missing-hash-section` (Rust `cdylib` çıktısı `anon.so` üzerinde klasik SysV `DT_HASH` yerine yalnızca `DT_GNU_HASH` bulunması),
+  - `non-versioned-file-in-library-package` (`/usr/lib/.build-id` sembol dizini) ve `no-binary` (yalnızca kaynak kodu taşıyan `-debugsource` paketi),
+  - `non-standard-dir-in-usr` (`/usr/pgsql-NN` PGDG kurulum kökü),
+  - `unstripped-binary-or-object` ve `dangling-relative-symlink` (`-debuginfo` `.debug` ve `.build-id` yapısı),
+  - `no-signature`, `no-packager-tag`, `no-group-tag`, `no-buildroot-tag` (imzasız yerel mock çıktısı ve kullanımdan kalkmış RPM etiketleri).
+
+## Dış Bağımlılıklar
+
+- **Vendor arşivinin PGDG sunucusuna yüklenmesi:** `Source1` URL kalıbı (`.../pub/repos/yum/rust-sources/...`) doğrulanmış olup yeni sürümler için üretilen `*-vendor.tar.xz` arşivlerinin PGDG sunucusuna yüklenmesi PGDG altyapı yetkisi gerektirir.
 - **Ticari SLES 16 depoları:** SUSE abonelik kısıtı nedeniyle `mock-configs/sles-16.cfg` açık erişimli `opensuse-leap-16.0` + PGDG `leap-16.0` havuzlarını vekil olarak kullanır; gerçek SLES 16 build sunucusunda doğrulama dış bağımlılıktır.
-- **Üst akış sürüm ilerlemesi:** Konfigürasyon Wiki referans sürümü olan `3.2.2` (`pgrx 0.19.1`) üzerinde sabitlenmiştir; canlı PGDG deposunda daha yeni `3.3.0` (`pgrx 0.19.4`/`0.19.5`) sürümü bulunmaktadır.

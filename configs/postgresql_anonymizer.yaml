@@ -5,7 +5,7 @@ packager: "Süleyman Gülter <suleymangulter2@gmail.com>"
 summary: Anonymization and data masking extension for PostgreSQL
 homepage: https://gitlab.com/dalibo/postgresql_anonymizer
 source_url: https://gitlab.com/dalibo/postgresql_anonymizer/-/archive/3.2.2/postgresql_anonymizer-3.2.2.tar.gz
-# NOTE: Final PGDG vendor tarball hosting URL awaits maintainer confirmation.
+# PGDG vendor tarball base URL (verified from live PGDG SRPMs; PGDG appends -pgrx<ver> when overriding Cargo.lock pgrx).
 vendor_base_url: https://download.postgresql.org/pub/repos/yum/rust-sources
 # local_source: /path/to/tarball-or-unpacked-crate
 upgrade_note: "In-place upgrade from 1.x is not supported; the extension must be recreated in existing databases."
